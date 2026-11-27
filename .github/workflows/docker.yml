@@ -60,6 +60,9 @@ jobs:
         with:
           context: .
           push: true
+          # GHCR + provenance attestations produce index -> child-manifest 404s
+          # on anonymous pulls ("manifests/sha256:... not found"); keep it off.
+          provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

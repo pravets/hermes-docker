@@ -1,0 +1,67 @@
+# Hermes Agent + gh/glab/tea in one container.
+#
+# Clients (hermes-desktop, ares, kyllene) connect to:
+#   - gateway API : http://<host>:8642  (Bearer API_SERVER_KEY)
+#   - dashboard   : http://<host>:9119  (basic auth)
+#
+# Optional TLS via Caddy:   docker compose --profile caddy up -d
+
+services:
+  hermes:
+    image: ghcr.io/pravets/hermes-docker:${HERMES_IMAGE_TAG:-latest}
+    build:
+      context: .
+      args:
+        HERMES_VERSION: ${HERMES_VERSION:-v0.23.4}
+        GH_VERSION: ${GH_VERSION:-2.106.0}
+        GLAB_VERSION: ${GLAB_VERSION:-1.133.0}
+        TEA_VERSION: ${TEA_VERSION:-0.16.0}
+    # Main program = gateway API server (s6 dashboard starts alongside
+    # when HERMES_DASHBOARD=true, see .env.example).
+    command: ["gateway"]
+    ports:
+      - "${HERMES_API_PORT:-8642}:8642"
+      - "${HERMES_DASHBOARD_PORT:-9119}:9119"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: 0.0.0.0
+      HERMES_DASHBOARD: "true"
+      HERMES_DASHBOARD_HOST: 0.0.0.0
+      HERMES_TIMEZONE: ${HERMES_TIMEZONE:-UTC}
+    volumes:
+      - hermes-data:/opt/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9119/api/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Interpolation happens even for profiled services, so defaults here —
+      # set real domains in .env before enabling the caddy profile.
+      HERMES_DOMAIN: ${HERMES_DOMAIN:-hermes.example.com}
+      HERMES_DASHBOARD_DOMAIN: ${HERMES_DASHBOARD_DOMAIN:-dashboard.example.com}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - hermes
+    restart: unless-stopped
+
+volumes:
+  hermes-data:
+  caddy-data:
+  caddy-config:

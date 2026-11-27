@@ -1,0 +1,14 @@
+{
+	# Optional ACME account e-mail (leave empty for none).
+	email {$ACME_EMAIL}
+}
+
+# Gateway API (OpenAI-compatible + runs/events SSE + WS JSON-RPC)
+{$HERMES_DOMAIN} {
+	reverse_proxy hermes:8642
+}
+
+# Dashboard (ares / kyllene / hermes-desktop remote gateway)
+{$HERMES_DASHBOARD_DOMAIN} {
+	reverse_proxy hermes:9119
+}

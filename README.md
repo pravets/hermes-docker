@@ -44,6 +44,17 @@ docker compose --profile caddy up -d
 
 Caddy сам получит сертификаты Let's Encrypt: `https://$HERMES_DOMAIN` → gateway 8642, `https://$HERMES_DASHBOARD_DOMAIN` → dashboard 9119 (WebSocket проксируется автоматически). Клиентам указывать https-URL.
 
+## Безопасность и UID
+
+Как устроена привилегия внутри контейнера (штатный механизм образа hermes-agent):
+
+- Контейнер **стартует как root**, но это только bootstrap: s6-стадия `cont-init` ремапит встроенного пользователя `hermes` (UID 10000) на `HERMES_UID`/`HERMES_GID` (или `PUID`/`PGID`) и делает адресный chown `/opt/data`. После этого **каждый процесс** (gateway, dashboard) дропается в этот non-root пользователя через `s6-setuidgid` — прикладной код root не исполняет.
+- Дерево `/opt/hermes` (код, venv, CLI) — root-owned и read-only; всё мутабельное живёт в volume `/opt/data`.
+- **Произвольный UID хоста**: `HERMES_UID=1000 HERMES_GID=1000` в `.env` — под файлы на bind-mount с хоста. Работает любой 1–65534. С named volume можно ничего не задавать.
+- `docker run --user <uid>` upstream сознательно не поддерживается: bootstrap (usermod/chown/seed) требует root, при non-root старте скрипты fail-fast с понятным сообщением. Полностью non-root паттерн (OpenShift-style) из образа удалён авторами hermes-agent; наш образ его не патчит — та же причина, что и в [pravets/ekko-docker](https://github.com/pravets/ekko-docker).
+- Hardening в compose: `no-new-privileges:true`, `cap_drop: ALL` + минимальный набор кап (`CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, SYS_CHROOT`) для bootstrap-стадии. Если на вашей платформе что-то не взлетает, временно уберите `cap_drop`/`cap_add` из `docker-compose.yml` и сообщите issue.
+- Сеть: без Caddy порты 8642/9119 держите в приватной сети/LAN или Tailscale; наружу — только через `--profile caddy` с TLS.
+
 ## Обновление версии hermes-agent
 
 1. В `.env` и в `.github/workflows/docker.yml` поменять `HERMES_VERSION` (например `v0.23.5`).

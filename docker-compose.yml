@@ -31,6 +31,27 @@ services:
       HERMES_DASHBOARD: "true"
       HERMES_DASHBOARD_HOST: 0.0.0.0
       HERMES_TIMEZONE: ${HERMES_TIMEZONE:-UTC}
+      # Runtime UID/GID remap: s6 stage2 runs `usermod -u $HERMES_UID` on the
+      # built-in `hermes` user and chowns /opt/data, then every service drops
+      # to it via s6-setuidgid. Any host UID 1-65534 works; leave empty for
+      # the built-in 10000. PUID/PGID are accepted aliases.
+      HERMES_UID: ${HERMES_UID:-}
+      HERMES_GID: ${HERMES_GID:-}
+    # The container intentionally starts as root: the s6 stage2 bootstrap
+    # (UID remap, data-volume chown, config seeding) requires it. Every
+    # runtime process then drops to the remapped `hermes` user — no
+    # application code runs as root.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN          # stage2: chown of /opt/data to the remapped UID
+      - DAC_OVERRIDE   # bootstrap: read/fix root-owned seed files
+      - FOWNER         # stage2: permission resets on state files
+      - SETGID         # usermod / s6-setuidgid drop
+      - SETUID         # usermod / s6-setuidgid drop
+      - SYS_CHROOT     # s6-overlay internals
     volumes:
       - hermes-data:/opt/data
     restart: unless-stopped

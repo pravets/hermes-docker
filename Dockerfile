@@ -17,7 +17,28 @@
 # ---------- Pinned hermes-agent sources ----------
 FROM alpine:3.21 AS hermes-src
 ARG HERMES_VERSION=v0.23.4
-RUN apk add --no-cache ca-certificates curl &&     curl -fsSL --retry 3 -o /tmp/src.tar.gz         "https://github.com/NousResearch/hermes-agent/archive/refs/tags/${HERMES_VERSION}.tar.gz" &&     mkdir /src &&     tar -xzf /tmp/src.tar.gz -C /src --strip-components=1 &&     rm /tmp/src.tar.gz
+# Commit SHA of the HERMES_VERSION tag (peeled if annotated); feeds
+# install-stamp.json. CI derives it automatically; bump when HERMES_VERSION changes.
+ARG HERMES_COMMIT=3ac54e1012be1784e00a0f23bdfdce46b769675d
+RUN apk add --no-cache python3 ca-certificates curl && \
+    curl -fsSL --retry 3 -o /tmp/src.tar.gz \
+        "https://github.com/NousResearch/hermes-agent/archive/refs/tags/${HERMES_VERSION}.tar.gz" && \
+    mkdir /src && \
+    tar -xzf /tmp/src.tar.gz -C /src --strip-components=1 && \
+    rm /tmp/src.tar.gz && \
+    cd /src && \
+    # Upstream CI runs scripts/write_install_stamp.py before `docker build`;
+    # without it the runtime reports version "unknown" (Dockerfile's fallback
+    # stamp has no baseVersion). Generate the full stamp here so /health and
+    # `hermes dump` report the real release. The commit SHA comes in via
+    # HERMES_COMMIT (CI resolves it from the tag); bump it together with
+    # HERMES_VERSION when pinning a new release.
+    python3 scripts/write_install_stamp.py \
+        --output /src/install-stamp.json \
+        --commit "${HERMES_COMMIT}" \
+        --base-version "${HERMES_VERSION#v}" \
+        --distance 0 \
+        --source ci --distribution docker --update-mechanism external
 
 FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308 AS sqlite_build
 ARG SQLITE_AUTOCONF_VERSION=3530400

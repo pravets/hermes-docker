@@ -2,7 +2,8 @@
 #
 # Clients (hermes-desktop, ares, kyllene) connect to:
 #   - gateway API : http://<host>:8642  (Bearer API_SERVER_KEY)
-#   - dashboard   : http://<host>:9119  (basic auth)
+#   - webapp      : http://<host>:9120  (dashboard sign-in; replaces the
+#     deprecated 9119 dashboard since hermes-agent v1.0.0)
 #
 # Optional TLS via Caddy:   docker compose --profile caddy up -d
 
@@ -21,15 +22,18 @@ services:
     command: ["gateway"]
     ports:
       - "${HERMES_API_PORT:-8642}:8642"
-      - "${HERMES_DASHBOARD_PORT:-9119}:9119"
+      - "${HERMES_WEBAPP_PORT:-9120}:9120"
     env_file:
       - path: .env
         required: false
     environment:
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: 0.0.0.0
-      HERMES_DASHBOARD: "true"
-      HERMES_DASHBOARD_HOST: 0.0.0.0
+      # v1.0.0: the deprecated 9119 dashboard is replaced by the Webapp served
+      # by the gateway itself; cont-init.d/010-webapp-config seeds
+      # webapp.enabled/host/port into config.yaml from these envs.
+      HERMES_WEBAPP_HOST: ${HERMES_WEBAPP_HOST:-0.0.0.0}
+      HERMES_WEBAPP_PORT: ${HERMES_WEBAPP_PORT:-9120}
       HERMES_TIMEZONE: ${HERMES_TIMEZONE:-UTC}
       # Runtime UID/GID remap: s6 stage2 runs `usermod -u $HERMES_UID` on the
       # built-in `hermes` user and chowns /opt/data, then every service drops
@@ -56,7 +60,7 @@ services:
       - hermes-data:/opt/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9119/api/status"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8642/health"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -72,7 +76,7 @@ services:
       # Interpolation happens even for profiled services, so defaults here —
       # set real domains in .env before enabling the caddy profile.
       HERMES_DOMAIN: ${HERMES_DOMAIN:-hermes.example.com}
-      HERMES_DASHBOARD_DOMAIN: ${HERMES_DASHBOARD_DOMAIN:-dashboard.example.com}
+      HERMES_WEBAPP_DOMAIN: ${HERMES_WEBAPP_DOMAIN:-webapp.example.com}
       ACME_EMAIL: ${ACME_EMAIL:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

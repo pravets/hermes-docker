@@ -8,7 +8,8 @@
 	reverse_proxy hermes:8642
 }
 
-# Dashboard (ares / kyllene / hermes-desktop remote gateway)
-{$HERMES_DASHBOARD_DOMAIN} {
-	reverse_proxy hermes:9119
+# Webapp (browser-hosted Desktop; replaced the 9119 dashboard in v1.0.0).
+# Sign-in gate (dashboard auth provider) applies on non-loopback binds.
+{$HERMES_WEBAPP_DOMAIN} {
+	reverse_proxy hermes:9120
 }

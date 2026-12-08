@@ -1,0 +1,31 @@
+#!/command/with-contenv sh
+# Seed the Webapp block into the gateway home config.yaml.
+#
+# hermes-agent v1.0.0 deprecates the standalone dashboard (port 9119) in
+# favor of the Webapp served by the gateway itself (webapp.enabled in
+# config.yaml, default port 9120). Upstream's stage2-hook seeds a bare
+# cli-config.yaml.example with no webapp block, so this hook enables it
+# for both fresh and existing data volumes.
+#
+# Idempotent: a user-managed `webapp:` block (any indent, top-level key)
+# wins and we never touch it. Runs as root in stage2; config.yaml stays
+# root-owned-hermes-readable per upstream's permission handling.
+
+set -eu
+
+cfg="${HERMES_HOME:-/opt/data}/config.yaml"
+[ -f "$cfg" ] || exit 0
+
+if grep -q '^webapp:' "$cfg"; then
+    exit 0
+fi
+
+{
+    echo ""
+    echo "# Seeded by hermes-docker: the Webapp (served on the gateway's own"
+    echo "# listener) replaces the deprecated dashboard since v1.0.0."
+    echo "webapp:"
+    echo "  enabled: true"
+    echo "  host: ${HERMES_WEBAPP_HOST:-0.0.0.0}"
+    echo "  port: ${HERMES_WEBAPP_PORT:-9120}"
+} >> "$cfg"

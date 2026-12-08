@@ -4,7 +4,7 @@
 #      and every context-relative COPY reads from that stage instead of the
 #      build context (so this repo ships no hermes sources itself).
 #   2. A final `runtime-extras` stage adds gh, glab (GitLab CLI) and tea
-#      (Gitea CLI), plus EXPOSE for the gateway API (8642) and dashboard (9119).
+#      (Gitea CLI), plus EXPOSE for the gateway API (8642) and Webapp (9120).
 
 # Debian 13 still ships SQLite 3.46.1, which contains the upstream WAL-reset
 # corruption bug. Build a pinned shared library for the runtime image instead
@@ -513,6 +513,10 @@ RUN mkdir -p /etc/cont-init.d && \
         > /etc/cont-init.d/01-hermes-setup && \
     chmod +x /etc/cont-init.d/01-hermes-setup
 COPY --from=hermes-src --chmod=0755 /src/docker/cont-init.d/015-supervise-perms /etc/cont-init.d/015-supervise-perms
+# Seed webapp.enabled into config.yaml (v1.0.0 Webapp replaces the deprecated
+# dashboard). Runs after stage2-hook (01-) seeded config.yaml, before
+# 02-reconcile-profiles.
+COPY --chmod=0755 cont-init.d/010-webapp-config /etc/cont-init.d/010-webapp-config
 COPY --from=hermes-src --chmod=0755 /src/docker/cont-init.d/02-reconcile-profiles /etc/cont-init.d/02-reconcile-profiles
 
 # ---------- Runtime ----------
@@ -638,4 +642,4 @@ USER root
 RUN set -eu;     case "${TARGETARCH:-amd64}" in         amd64) deb_arch="amd64"; tea_arch="amd64" ;;         arm64) deb_arch="arm64"; tea_arch="arm64" ;;         *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;;     esac;     curl -fsSL --retry 3 -o /tmp/gh.deb         "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/gh.deb && rm /tmp/gh.deb;     curl -fsSL --retry 3 -o /tmp/glab.deb         "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/glab.deb && rm /tmp/glab.deb;     curl -fsSL --retry 3 -o /tmp/tea.xz         "https://gitea.com/gitea/tea/releases/download/v${TEA_VERSION}/tea-${TEA_VERSION}-linux-${tea_arch}.xz";     xz -d /tmp/tea.xz && install -m 0755 /tmp/tea /usr/local/bin/tea && rm /tmp/tea;     gh --version && glab --version && tea --version
 
 # Gateway API server and dashboard ports.
-EXPOSE 8642 9119
+EXPOSE 8642 9120

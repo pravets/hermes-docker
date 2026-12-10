@@ -94,10 +94,11 @@ docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c \
 
 ## Как устроен образ
 
-`Dockerfile` вендорит официальный Dockerfile hermes-agent (два изменения):
+`Dockerfile` вендорит официальный Dockerfile hermes-agent и меняет в нём немногое:
 
 1. Стадия `hermes-src` скачивает тарбол hermes-agent по пину `HERMES_VERSION` — исходники не лежат в этом репозитории.
 2. Финальная стадия `runtime-extras` ставит gh/glab/tea и rclone (пины через ARG), а также копирует tesseract, собранный из исходников в стадии `tesseract_build`; добавляет cont-init-хук `010-webapp-config` (включает Webapp вместо deprecated дашборда) и объявляет `EXPOSE 8642 9120`.
+3. Из набора инструментов `pm` убраны `chromium` и `ffmpeg`: браузер вынесен в отдельный контейнер (см. «Браузер: Camoufox»), ffmpeg берётся из trixie.
 
 ### rclone
 
@@ -122,3 +123,32 @@ docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c \
 Другие языки — добавить в цикл загрузки в стадии `tesseract_build` (`for lang in eng rus deu`) вместе с их SHA256. Версия Leptonica идёт из apt и не пинуется: digest base-образа фиксирует файловую систему, но не состояние репозиториев trixie, поэтому пересборка может взять другую минорную версию.
 
 Внутри контейнера s6-overlay управляет процессами: главный процесс — `hermes gateway` (CMD). Entrypoint официально-штатный (`entrypoint-dispatch.sh`), процессы падают на non-root пользователя `hermes`.
+
+### ffmpeg
+
+Ставится из trixie (`apt install ffmpeg`, 7.1.6) — `ffmpeg`, `ffprobe` и `ffplay` едут с общими `libav*`. Раньше `pm` тянул статическую сборку BtbN (9.0.1): три бинаря по ~146 МБ, 438 МБ распакованных — самый тяжёлый пункт набора инструментов.
+
+Что это меняет: аудио-конвертация (TTS → ogg/opus, декод для STT) и `ffprobe` для видео-скиллов работают как раньше, `ffplay` тоже на месте. Разница только в версии и в том, что новые кодеки upstream-сборки не появятся до обновления дистрибутива.
+
+Оговорка: lockfile `pm` по-прежнему считает ffmpeg обязательным инструментом, поэтому `hermes update` или скилл с `deps: [ffmpeg]` может докачать статическую сборку в `/opt/data`. Это volume, а не образ: PATH pm-стора приоритетнее `/usr/bin`, так что подхватится именно докачанная версия.
+
+### Браузер: Camoufox вместо Chromium
+
+Chromium в образе больше нет: `pm ensure` вызывается без `chromium`, `/etc/hermes/chromium-executable-path` не пишется (хук stage2 молчит, если файла нет). Вместо него — официальный плагин `camofox` и отдельный контейнер `camofox` в `docker-compose.yml`:
+
+| | Где | Размер |
+|---|---|---|
+| hermes | наш образ | без браузера |
+| camoufox-browser | `ghcr.io/jo-inc/camofox-browser` (sidecar, порт 9377, наружу не публикуется) | ~1.2 ГБ сжатых |
+
+Camoufox — Firefox-форк и CDP не умеет, поэтому штатные браузерные инструменты hermes (`browser_exec`, CDP-тулы) в этом образе не работают. Плагин регистрирует свой тулсет `camofox` с `browser_*` и говорит с сервером по REST через `CAMOFOX_URL` (`http://camofox:9377` по умолчанию в compose).
+
+Плагин ставится один раз на volume — плагины живут в `/opt/data`, не в образе:
+
+```bash
+docker compose up -d
+docker compose exec hermes hermes plugins install camofox
+docker compose exec hermes hermes camofox status
+```
+
+Браузер не нужен вовсе — поднимайте только `hermes` (`docker compose up -d hermes`), сервис `camofox` останется выключенным.

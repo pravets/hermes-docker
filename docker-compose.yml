@@ -40,6 +40,10 @@ services:
       HERMES_WEBAPP_HOST: ${HERMES_WEBAPP_HOST:-0.0.0.0}
       HERMES_WEBAPP_PORT: ${HERMES_WEBAPP_PORT:-9120}
       HERMES_TIMEZONE: ${HERMES_TIMEZONE:-UTC}
+      # Camoufox sidecar (service `camofox` above). The official plugin reads
+      # CAMOFOX_URL and nothing else; without it the browser_* tools of the
+      # `camofox` toolset have no browser to talk to.
+      CAMOFOX_URL: ${CAMOFOX_URL:-http://camofox:9377}
       # Runtime UID/GID remap: s6 stage2 runs `usermod -u $HERMES_UID` on the
       # built-in `hermes` user and chowns /opt/data, then every service drops
       # to it via s6-setuidgid. Any host UID 1-65534 works; leave empty for
@@ -70,6 +74,22 @@ services:
       timeout: 10s
       retries: 5
       start_period: 120s
+
+  # Camoufox backend for the official `camofox` plugin. This image ships no
+  # browser at all; the ~1.2 GB Camoufox (anti-detection Firefox) build lives in
+  # this sidecar and is spoken to over REST on 9377. Not published to the host:
+  # only the hermes service reaches it, over the compose network.
+  #   once per volume:  docker compose exec hermes hermes plugins install camofox
+  #   check:            docker compose exec hermes hermes camofox status
+  camofox:
+    image: ghcr.io/jo-inc/camofox-browser:${CAMOFOX_IMAGE_TAG:-latest}
+    environment:
+      CAMOFOX_PORT: "9377"
+    expose:
+      - "9377"
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
 
   caddy:
     image: caddy:2-alpine

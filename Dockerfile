@@ -151,13 +151,11 @@ FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fcca
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
-# The pm-pinned full Chromium lives in the managed tool store at
-# /opt/hermes/tools — outside the /opt/data volume mount, so the
-# build-time install survives the volume overlay at runtime. pm's
-# chromium package fact exports the same value (PLAYWRIGHT_BROWSERS_PATH
-# at the store root); the image ENV names the same directory so
-# Playwright and the browser tool resolve the pinned build even before pm
-# composes tool env.
+# This image bakes no browser: browsing goes through the Camoufox sidecar (see
+# docker-compose.yml and the README). The store root is still exported because
+# pm writes every tool there, so a browser that pm installs later (an explicit
+# `hermes tools post-setup chromium` into /opt/data) lands where Playwright and
+# the browser tool look for it even before pm composes tool env.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/hermes/tools
 
 # Install system dependencies in one layer, clear APT cache.
@@ -175,9 +173,14 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/hermes/tools
 # names (see .hermes/plans/termux-removal-commit-spec.md).
 # tmux backs the hermes-agent skill's interactive spawning recipe; the runtime
 # user cannot apt-get it later (no root, and the root fs resets on restart).
+# ffmpeg is taken from the distro here (7.1.6, shared libav*) instead of pm's
+# static BtbN build: the same audio work (TTS -> ogg/opus, STT decode, ffprobe
+# for video skills) for tens of MB of packages instead of 438 MB of
+# self-contained binaries. pm may still fetch its own build into /opt/data if a
+# skill declares `deps: [ffmpeg]`; that is a volume concern, not an image one.
 RUN apt-get -o Acquire::Retries=3 update && \
     apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-    ca-certificates curl iputils-ping python3 python-is-python3 gcc g++ make cmake python3-dev python3-venv libffi-dev libolm-dev libatomic1 procps git openssh-client docker-cli xz-utils tmux \
+    ca-certificates curl iputils-ping python3 python-is-python3 gcc g++ make cmake python3-dev python3-venv libffi-dev libolm-dev libatomic1 procps git openssh-client docker-cli xz-utils tmux ffmpeg \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 && \
     rm -rf /var/lib/apt/lists/*
 
@@ -292,15 +295,14 @@ WORKDIR /opt/hermes
 # PM alone resolves the pinned uv for dependency preparation; build consumers
 # receive Python environments, never an installer executable.
 #
-# Full Chromium supports both headed and headless sessions. It is staged
-# here rather than by `npx playwright install`,
-# which fetched whatever revision the npm-resolved playwright wanted,
-# unverified, and recorded no fact. The resolved browser binary path is
-# baked to /etc/hermes/chromium-executable-path: the layout differs per
-# arch (chrome-linux64/chrome on amd64, chrome-linux-arm64/chrome on
-# arm64), so it is resolved at build time and never hunted at boot.
-# hermes_cli/browser_runtime.py reads it when a volume over the runtime dir
-# hides pm's facts; stage2-hook.sh checks it still names a binary.
+# Chromium is NOT staged in this image: browsing runs against the Camoufox
+# sidecar (see docker-compose.yml), so neither the browser tree nor
+# /etc/hermes/chromium-executable-path exists here. stage2-hook.sh is quiet
+# when that file is absent, and hermes_cli/browser_runtime.py reports the
+# browser through the `camofox` toolset instead. The upstream rationale for
+# staging a browser here was that `npx playwright install` fetched whatever
+# revision the npm-resolved playwright wanted, unverified, and recorded no
+# fact — that concern does not apply to a browser that is a separate service.
 ENV HERMES_RUNTIME_DIR=/opt/hermes/tools
 COPY --from=hermes-src /src/pm/ pm/
 # pm's lazy imports resolve get_default_hermes_root()/project_venv_dir()
@@ -312,16 +314,15 @@ COPY --from=hermes-src /src/hermes_constants.py hermes_constants.py
 COPY --from=hermes-src /src/hermes_cli/__init__.py /src/hermes_cli/runtime_state.py hermes_cli/
 COPY --from=hermes-src /src/scripts/bundles/payload.py scripts/bundles/payload.py
 RUN set -eu; \
-    python3 -c 'from pm import ensure; [ensure(name, explicit=True) for name in ("uv", "chromium", "npm", "ffmpeg", "ripgrep")]'; \
-    python3 -c 'from pathlib import Path; from pm import installed_package; [Path("/usr/local/bin", command).symlink_to(installed_package(package).binary) for command, package in (("python3", "python"), ("node", "node"), ("npm", "npm"), ("ffmpeg", "ffmpeg"), ("rg", "ripgrep"))]; Path("/usr/local/bin/ffprobe").symlink_to(installed_package("ffmpeg").binary.with_name("ffprobe"))'; \
-    ffmpeg -version >/dev/null; ffprobe -version >/dev/null; rg --version >/dev/null; \
+    # Chromium is deliberately NOT provisioned: browsing goes through the
+    # Camofox plugin (official `camofox` plugin, browser_* tools in the
+    # `camofox` toolset) against a separate camofox-browser server, which keeps
+    # ~413 MB of Chromium out of this image. ffmpeg is the distro package.
+    python3 -c 'from pm import ensure; [ensure(name, explicit=True) for name in ("uv", "npm", "ripgrep")]'; \
+    python3 -c 'from pathlib import Path; from pm import installed_package; [Path("/usr/local/bin", command).symlink_to(installed_package(package).binary) for command, package in (("python3", "python"), ("node", "node"), ("npm", "npm"), ("rg", "ripgrep"))]'; \
+    ffmpeg -version >/dev/null; ffprobe -version >/dev/null; ffplay -version >/dev/null; rg --version >/dev/null; \
     python3 -c 'import shutil; from pathlib import Path; from pm import env_for; Path("/usr/local/bin/npx").symlink_to(shutil.which("npx", path=env_for("npm", base_env={})["PATH"]))'; \
-    node --version; npm --version; \
-    browser_bin="$(python3 -c 'from pm import installed_package; print(installed_package("chromium").binary)')"; \
-    test -n "$browser_bin"; \
-    "$browser_bin" --version; \
-    mkdir -p /etc/hermes; \
-    printf '%s' "$browser_bin" > /etc/hermes/chromium-executable-path
+    node --version; npm --version
 
 # PM is resident too: never borrow application libraries or create its worker
 # environment under /root (unreachable to the runtime UID).

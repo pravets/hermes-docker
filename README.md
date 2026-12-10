@@ -8,14 +8,14 @@ Docker-образ [NousResearch/hermes-agent](https://github.com/NousResearch/he
 
 > С hermes-agent **v1.0.0** встроенный дашборд (9119) deprecated и заменён **Webapp** — браузерным Hermes Desktop, который гейтвей сам раздаёт на порту **9120** (тот же sign-in: basic auth из `HERMES_DASHBOARD_BASIC_AUTH_*`). Клиенты, указывающие на 9119, пока могут работать, если поднять `HERMES_DASHBOARD=true` вручную, но мигрируйте на 9120.
 
-Публикация: GitHub Actions → `ghcr.io/pravets/hermes-docker` (теги `master`, `sha-*`, релизные `vX.Y.Z` + `latest`).
+Публикация: GitHub Actions → `ghcr.io/pravets/hermes-docker`. Номерные релизы имеют вид `<версия hermes>-<номер сборки>` (`1.0.0-1`, `1.0.0-2`, … — см. [Версии образа](#версии-образа)); сборки с ветки — `master` и `sha-*`, `latest` двигается на каждом релизном теге.
 
 ## Быстрый старт
 
 ```bash
 cp .env.example .env
 # заполнить API_SERVER_KEY, HERMES_DASHBOARD_BASIC_AUTH_* и ключ провайдера модели
-docker compose pull        # образ ghcr.io/pravets/hermes-docker:0.23.4 (HERMES_IMAGE_TAG в .env)
+docker compose pull        # образ ghcr.io/pravets/hermes-docker:1.0.0-1 (HERMES_IMAGE_TAG в .env)
 docker compose up -d
 ```
 
@@ -57,17 +57,32 @@ Caddy сам получит сертификаты Let's Encrypt: `https://$HERM
 - Hardening в compose: `no-new-privileges:true`, `cap_drop: ALL` + минимальный набор кап (`CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, SYS_CHROOT`) для bootstrap-стадии. Если на вашей платформе что-то не взлетает, временно уберите `cap_drop`/`cap_add` из `docker-compose.yml` и сообщите issue.
 - Сеть: без Caddy порты 8642/9120 держите в приватной сети/LAN или Tailscale; наружу — только через `--profile caddy` с TLS.
 
+## Версии образа
+
+Схема: `<версия hermes-agent>-<номер сборки>`, например `1.0.0-1`, `1.0.0-2`, `1.1.0-1`.
+
+- **Номер сборки** — счётчик изменений нашего образа в рамках одной версии hermes-agent. Он живёт только в git-теге (`v1.0.0-2` → образ `1.0.0-2`) и сбрасывается на `1` при переходе на новую версию hermes-agent.
+- **Опубликованный тег неизменяем.** Любая правка образа — это следующий номер, а не перезапись `1.0.0-1`. CI отдельным шагом падает, если такой тег уже есть в GHCR.
+- Сборки с `master` публикуются как `master` и `sha-*`; номерного тега они не получают, `latest` двигается только релизным тегом.
+
+Релиз:
+
+1. Тег `v<версия hermes>-<номер сборки>`, например `v1.0.0-2`.
+2. CI проверяет, что база тега совпадает с `ARG HERMES_VERSION` в `Dockerfile`, и что тега `1.0.0-2` ещё нет в GHCR.
+3. Публикуются `1.0.0-2` + `latest` (+ `sha-*`).
+
 ## Обновление версии hermes-agent
 
-1. В `.env` и в `.github/workflows/docker.yml` поменять `HERMES_VERSION` (например `v0.23.5`).
-2. Пуш в `master` → образ `master`; тег `v0.23.5` → образы `v0.23.5` + `latest`.
+1. Поменять `ARG HERMES_VERSION` и `HERMES_COMMIT` в `Dockerfile`, `HERMES_VERSION` в `.github/workflows/docker.yml` и в `.env.example`.
+2. Мерж в `master` → образ `master` (тег `1.1.0-dev` как label, не публикуется).
+3. Тег `v1.1.0-1` → образы `1.1.0-1` + `latest`. Номер сборки начинается заново с `1`.
 
 ## Локальная сборка
 
 ```bash
 docker compose build
-# переопределить версии:
-HERMES_VERSION=v0.23.4 GLAB_VERSION=1.133.0 docker compose build
+# переопределить версии (номер релиза локально не публикуется, label будет 1.0.0-dev):
+HERMES_VERSION=v1.0.0 IMAGE_VERSION=1.0.0-dev GLAB_VERSION=1.133.0 docker compose build
 ```
 
 Проверка CLI внутри образа:

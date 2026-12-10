@@ -23,15 +23,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Resolve hermes-agent version
+      - name: Resolve hermes-agent version and image build number
         id: version
         run: |
-          # A "v*" tag push pins the image to the matching hermes-agent release;
-          # branch builds use the env default.
-          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" =~ ^v[0-9] ]]; then
-            echo "hermes_version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # Release tags are v<hermes-agent>-<build>, e.g. v1.0.0-2. The build
+          # counter restarts at 1 for every new hermes-agent release, which is
+          # what keeps a published image immutable: <hermes>-<build> is unique
+          # forever. Branch builds never publish a numbered tag.
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+            if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$ ]]; then
+              echo "::error::Release tag '${tag}' must look like v<hermes>-<build>, e.g. v1.0.0-2"
+              exit 1
+            fi
+            base="${BASH_REMATCH[1]}"
+            build="${BASH_REMATCH[2]}"
+            dockerfile_hermes="$(grep -m1 '^ARG HERMES_VERSION=' Dockerfile | cut -d= -f2)"
+            if [[ "$dockerfile_hermes" != "v${base}" ]]; then
+              echo "::error::Tag base v${base} does not match Dockerfile ARG HERMES_VERSION=${dockerfile_hermes}"
+              exit 1
+            fi
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "hermes_version=v${base}" >> "$GITHUB_OUTPUT"
+            echo "image_version=${base}-${build}" >> "$GITHUB_OUTPUT"
           else
+            echo "release=false" >> "$GITHUB_OUTPUT"
             echo "hermes_version=${HERMES_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "image_version=${HERMES_VERSION#v}-dev" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Docker Buildx
@@ -44,6 +63,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Refuse to overwrite a published release
+        if: steps.version.outputs.release == 'true'
+        run: |
+          set -euo pipefail
+          ref="${REGISTRY}/${IMAGE_NAME}:${{ steps.version.outputs.image_version }}"
+          if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+            echo "::error::${ref} already exists — bump the build number instead of reusing it"
+            exit 1
+          fi
+          echo "${ref} is free"
+
       - name: Docker meta
         id: meta
         uses: docker/metadata-action@v5
@@ -51,9 +81,9 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=ref,event=branch
-            type=semver,pattern={{version}}
             type=sha,prefix=sha-
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'canary') }}
+            type=raw,value=${{ steps.version.outputs.image_version }},enable=${{ steps.version.outputs.release == 'true' }}
+            type=raw,value=latest,enable=${{ steps.version.outputs.release == 'true' && !contains(github.ref_name, 'canary') }}
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -69,3 +99,4 @@ jobs:
           cache-to: type=gha,mode=max
           build-args: |
             HERMES_VERSION=${{ steps.version.outputs.hermes_version }}
+            IMAGE_VERSION=${{ steps.version.outputs.image_version }}

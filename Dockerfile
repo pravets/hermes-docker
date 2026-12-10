@@ -635,6 +635,11 @@ CMD [ ]
 # s6 run scripts / exec shim. Versions are pinned by build ARGs.
 FROM runtime AS runtime-extras
 ARG TARGETARCH
+# Image version = hermes-agent release + this repo's build counter ("1.0.0-2").
+# CI derives it from the release tag (v1.0.0-2 -> 1.0.0-2); local builds get
+# "-dev" so a hand-built layer is never mistaken for a published release.
+ARG IMAGE_VERSION=1.0.0-dev
+LABEL org.opencontainers.image.version="${IMAGE_VERSION}"
 ARG GH_VERSION=2.106.0
 ARG GLAB_VERSION=1.133.0
 ARG TEA_VERSION=0.16.0

@@ -9,11 +9,13 @@
 
 services:
   hermes:
-    image: ghcr.io/pravets/hermes-docker:${HERMES_IMAGE_TAG:-1.0.0}
+    image: ghcr.io/pravets/hermes-docker:${HERMES_IMAGE_TAG:-1.0.0-1}
     build:
       context: .
       args:
         HERMES_VERSION: ${HERMES_VERSION:-v1.0.0}
+        # <hermes>-<build>; CI passes the release tag, local builds stay "-dev".
+        IMAGE_VERSION: ${IMAGE_VERSION:-1.0.0-dev}
         GH_VERSION: ${GH_VERSION:-2.106.0}
         GLAB_VERSION: ${GLAB_VERSION:-1.133.0}
         TEA_VERSION: ${TEA_VERSION:-0.16.0}

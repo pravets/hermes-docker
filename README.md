@@ -107,14 +107,17 @@ docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c \
 
 ### tesseract
 
-Пакет из trixie **не используется**: там 5.5.0, у которой в Debian открыты пять CVE (`no DSA`): 73066, 88053, 88054 (фикс в 5.5.3) и 119338–119341 (фикс в 5.5.4). Апстрим Linux-бинарей не публикует, поэтому tesseract собирается из исходников в стадии `tesseract_build`:
+Пакет из trixie **не используется**: там 5.5.0, у которой на [Debian tracker](https://security-tracker.debian.org/tracker/source-package/tesseract) 14 открытых CVE и ни одного DSA: 73066 и 73067 исправлены в 5.5.3, 88047–88054 и 119338–119341 — в 5.5.4. Апстрим Linux-бинарей не публикует, поэтому tesseract собирается из исходников в стадии `tesseract_build` (сейчас 5.5.5):
 
 - версия и SHA256 архива — ARG-пины (`TESSERACT_VERSION`, `TESSERACT_SHA256`), сейчас 5.5.5;
 - сборка идёт против дистрибутивной Leptonica (trixie 1.84.1 ≥ требуемой 1.80) — так образ не тащит свою сборку libtiff/libpng/libjpeg; в рантайм ставится только `libleptonica6`;
-- в образ копируются лишь бинарь, `libtesseract.so`, конфиги и языковые модели — компилятор в финальный слой не попадает;
-- языки: `eng` + `rus` из [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (рев 4.1.0, пин по SHA256), модели лежат в `/opt/tesseract/share/tessdata`, `TESSDATA_PREFIX` выставлен в образе.
+- CLI линкуется статически (`BUILD_SHARED_LIBS=OFF`), поэтому в образ копируются только бинарь, конфиги и языковые модели — ни `.so`, ни заголовков, ни компилятора в финальном слое нет;
+- языки: `eng` + `rus` из [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (рев 4.1.0, пин по SHA256), модели лежат в `/opt/tesseract/share/tessdata`, `TESSDATA_PREFIX` выставлен в образе; модели едут отдельным слоем, чтобы их обновление не перекомпилировало движок;
+- `tesseract` попадает в `PATH` и обычных, и login-шеллов (`/etc/profile.d/tesseract.sh`) — иначе `bash -lic tesseract ...` (в т.ч. шелл terminal-инструмента) его не находил;
+- SHA256 архива и моделей — та же оговорка, что у rclone: целостность, не подлинность. При обновлении пина сверяйте хеш с апстримом (подписанный релиз/тег);
+- `LICENSE` tesseract и tessdata (Apache-2.0) кладутся в `/opt/tesseract/share/doc/`.
 
-Сборка сама себя проверяет: `tesseract --version`, отсутствие `not found` в `ldd` бинаря и наличие **обоих** языков (`grep -Fx eng`, `grep -Fx rus` по списку).
+Сборка сама себя проверяет: `tesseract --version`, отсутствие `not found` в `ldd` бинаря (с падением слоя, а не молча) и наличие **обоих** языков (`grep -Fx eng`, `grep -Fx rus` по списку).
 
 Другие языки — добавить в цикл загрузки в стадии `tesseract_build` (`for lang in eng rus deu`) вместе с их SHA256. Версия Leptonica идёт из apt и не пинуется: digest base-образа фиксирует файловую систему, но не состояние репозиториев trixie, поэтому пересборка может взять другую минорную версию.
 

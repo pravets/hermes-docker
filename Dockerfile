@@ -81,13 +81,14 @@ RUN apt-get -o Acquire::Retries=3 update && \
     make install
 
 # ---------- Tesseract OCR (built from source) ----------
-# Upstream publishes no Linux binaries, and trixie's tesseract 5.5.0 carries
-# five open CVEs (Debian tracker: "no DSA" — 73066/88053/88054 fixed in 5.5.3,
-# 119338-119341 in 5.5.4). 5.5.5 is built here against the distro's Leptonica
-# (trixie 1.84.1 >= required 1.80), so the engine is current while the image
-# keeps the distro's image-format libraries instead of bundling its own.
-# Only the binaries, the shared library and the language models are copied into
-# the runtime image; the compiler toolchain never is.
+# Upstream publishes no Linux binaries, and trixie's tesseract 5.5.0 has 14 open
+# CVEs on the Debian tracker, none of them fixed there ("no DSA"): 73066/73067
+# are fixed upstream in 5.5.3, 88047-88054 and 119338-119341 in 5.5.4. We build
+# the current release (5.5.5) against the distro's Leptonica (trixie 1.84.1 >=
+# required 1.80), so the engine is current while the image keeps the distro's
+# image-format libraries instead of bundling its own.
+# BUILD_SHARED_LIBS=OFF links the CLI statically: the runtime image gets one
+# self-contained binary plus the language models, never the toolchain.
 FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308 AS tesseract_build
 ARG TESSERACT_VERSION=5.5.5
 ARG TESSERACT_SHA256=b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79
@@ -110,26 +111,35 @@ RUN apt-get -o Acquire::Retries=3 update && \
     cmake -S /tmp/src -B /tmp/build \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=/opt/tesseract \
-        -DCMAKE_INSTALL_LIBDIR=lib \
-        -DCMAKE_INSTALL_RPATH=/opt/tesseract/lib \
+        -DBUILD_SHARED_LIBS=OFF \
         -DBUILD_TRAINING_TOOLS=OFF \
         -DINSTALL_CONFIGS=ON \
         -DDISABLE_CURL=ON \
         -DDISABLE_ARCHIVE=ON && \
     cmake --build /tmp/build -j"$(nproc)" && \
     cmake --install /tmp/build && \
-    find /opt/tesseract/bin /opt/tesseract/lib -type f \
-        \( -name 'tesseract' -o -name 'libtesseract.so*' \) \
-        -exec strip --strip-unneeded {} + && \
-    rm -rf /tmp/src /tmp/build /tmp/tesseract.tar.gz /tmp/tesseract.sha256 && \
-    mkdir -p /opt/tesseract/share/tessdata && \
+    # BUILD_SHARED_LIBS=OFF links the CLI statically against libtesseract, so
+    # only bin/ and share/ are needed at runtime: drop the static archive,
+    # headers, cmake and pkgconfig files that `cmake --install` also wrote.
+    rm -rf /opt/tesseract/include /opt/tesseract/lib && \
+    strip --strip-unneeded /opt/tesseract/bin/tesseract && \
+    install -Dm0644 /tmp/src/LICENSE /opt/tesseract/share/doc/tesseract/LICENSE && \
+    rm -rf /tmp/src /tmp/build /tmp/tesseract.tar.gz /tmp/tesseract.sha256
+
+# Language models are a separate layer: bumping a model must not invalidate the
+# ~2 minute tesseract compile above. Both projects are Apache-2.0, so the model
+# licence ships next to the data.
+RUN set -eu; \
+    mkdir -p /opt/tesseract/share/tessdata; \
     for lang in eng rus; do \
         curl -fsSL --retry 3 -o "/opt/tesseract/share/tessdata/${lang}.traineddata" \
             "https://github.com/tesseract-ocr/tessdata_fast/raw/${TESSDATA_FAST_REV}/${lang}.traineddata"; \
-    done && \
+    done; \
+    curl -fsSL --retry 3 -o /opt/tesseract/share/doc/tessdata/LICENSE \
+        "https://github.com/tesseract-ocr/tessdata_fast/raw/${TESSDATA_FAST_REV}/LICENSE"; \
     printf '%s  %s\n' "${TESSDATA_ENG_SHA256}" /opt/tesseract/share/tessdata/eng.traineddata \
-                      "${TESSDATA_RUS_SHA256}" /opt/tesseract/share/tessdata/rus.traineddata > /tmp/tessdata.sha256 && \
-    sha256sum -c /tmp/tessdata.sha256 && \
+                      "${TESSDATA_RUS_SHA256}" /opt/tesseract/share/tessdata/rus.traineddata > /tmp/tessdata.sha256; \
+    sha256sum -c /tmp/tessdata.sha256; \
     rm /tmp/tessdata.sha256
 
 # Same digest as sqlite_build: the built libsqlite must match this libc.
@@ -714,13 +724,19 @@ RUN set -eu;     case "${TARGETARCH:-amd64}" in         amd64) deb_arch="amd64";
 # rclone: upstream .deb, pinned by version + SHA256 (see ARGs above).
 # tesseract: built in the tesseract_build stage from the current upstream
 # release — the distro package is deliberately NOT used (trixie ships 5.5.0
-# with five open CVEs and no Debian fix). Only the binary, the shared library,
-# the configs and the rus/eng tessdata_fast models are copied in; the runtime
-# side needs libleptonica6, which pulls in the image-format libraries
-# (jpeg/png/tiff/webp) the engine decodes with.
+# with 14 open CVEs and no Debian fix). The CLI is linked statically, so only
+# the binary, its configs and the rus/eng tessdata_fast models are copied in;
+# the runtime side needs libleptonica6, which pulls in the image-format
+# libraries (jpeg/png/tiff/webp) the engine decodes with.
 COPY --from=tesseract_build /opt/tesseract /opt/tesseract
 ENV PATH="/opt/tesseract/bin:${PATH}" \
     TESSDATA_PREFIX=/opt/tesseract/share/tessdata
+# Debian's /etc/profile resets PATH for login shells and the upstream
+# profile-hermes-path.sh only restores the hermes dirs, so `docker exec <c>
+# bash -lic tesseract ...` (the terminal tool's shell) would miss ours.
+RUN printf '%s\n' 'PATH="/opt/tesseract/bin:$PATH"' 'export PATH' \
+        > /etc/profile.d/tesseract.sh && \
+    chmod 0644 /etc/profile.d/tesseract.sh
 RUN set -eu; \
     arch="${TARGETARCH:-amd64}"; \
     case "$arch" in \
@@ -741,7 +757,10 @@ RUN set -eu; \
     rclone version; \
     tesseract --version; \
     ldd /opt/tesseract/bin/tesseract > /tmp/tesseract.ldd; \
-    ! grep -q 'not found' /tmp/tesseract.ldd; \
+    if grep -q 'not found' /tmp/tesseract.ldd; then \
+        cat /tmp/tesseract.ldd >&2; \
+        exit 1; \
+    fi; \
     tesseract --list-langs > /tmp/tesseract.langs; \
     grep -Fx eng /tmp/tesseract.langs; \
     grep -Fx rus /tmp/tesseract.langs; \

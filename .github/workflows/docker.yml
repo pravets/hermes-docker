@@ -5,7 +5,7 @@ on:
     branches: [master]
     tags: ["v*"]
   # PR builds verify the Dockerfile (incl. the source-built tesseract) without
-  # publishing anything; release tags are still the only thing that pushes.
+  # publishing anything; master/tag/manual runs publish exactly as before.
   pull_request:
     branches: [master]
   workflow_dispatch:

@@ -1,6 +1,6 @@
 # hermes-docker
 
-Docker-образ [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) (пин на номерной релиз) с предустановленными CLI: **gh** (GitHub), **glab** (GitLab), **tea** (Gitea) — и docker-compose, готовый к подключению клиентов:
+Docker-образ [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) (пин на номерной релиз) с предустановленными CLI: **gh** (GitHub), **glab** (GitLab), **tea** (Gitea), **rclone** (синхронизация облаков), **tesseract** (OCR, языки `rus` + `eng`) — и docker-compose, готовый к подключению клиентов:
 
 - [fathah/hermes-desktop](https://github.com/fathah/hermes-desktop) — через gateway API `http://<host>:8642`
 - [rusty4444/ares](https://github.com/rusty4444/ares) — gateway `:8642` + dashboard `:9119` (клиент ждёт дашборд — смотрите примечание ниже)
@@ -73,7 +73,8 @@ HERMES_VERSION=v0.23.4 GLAB_VERSION=1.133.0 docker compose build
 Проверка CLI внутри образа:
 
 ```bash
-docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c 'gh --version && glab --version && tea --version'
+docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c \
+  'gh --version && glab --version && tea --version && rclone version && tesseract --version && tesseract --list-langs'
 ```
 
 ## Как устроен образ
@@ -81,6 +82,17 @@ docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c 'gh --version && glab
 `Dockerfile` вендорит официальный Dockerfile hermes-agent (два изменения):
 
 1. Стадия `hermes-src` скачивает тарбол hermes-agent по пину `HERMES_VERSION` — исходники не лежат в этом репозитории.
-2. Финальная стадия `runtime-extras` ставит gh/glab/tea (пины через ARG), добавляет cont-init-хук `010-webapp-config` (включает Webapp вместо deprecated дашборда) и объявляет `EXPOSE 8642 9120`.
+2. Финальная стадия `runtime-extras` ставит gh/glab/tea, rclone и tesseract (пины через ARG), добавляет cont-init-хук `010-webapp-config` (включает Webapp вместо deprecated дашборда) и объявляет `EXPOSE 8642 9120`.
+
+### rclone
+
+Ставится из апстрим-релиза (`downloads.rclone.org`, `.deb`, пин по версии + SHA256), а не из trixie: там 1.60.1 (2023). `rclone mount` **не работает** — контейнер запускается с `cap_drop: ALL` и `no-new-privileges`, без `/dev/fuse`; используйте `copy`/`sync`/`serve`/`check`.
+
+### tesseract
+
+`tesseract-ocr` + `tesseract-ocr-rus` + `tesseract-ocr-eng` из trixie, версия не пинуется (доверяем digest-пину base-образа). Ограничения:
+
+- В trixie это 5.5.0, а CVE-2026-73066 (heap overflow при загрузке крафченого `.traineddata`) исправлен только в 5.5.3+, которого в trixie нет. Языковые модели у нас из образа, чужие `.traineddata` по умолчанию не загружаются; если нужно гонять пользовательские модели — дождитесь 5.5.3+ или собирайте tesseract самостоятельно.
+- Другие языки добавляются строкой в тот же `apt-get install` в `runtime-extras` (например `tesseract-ocr-deu`).
 
 Внутри контейнера s6-overlay управляет процессами: главный процесс — `hermes gateway` (CMD). Entrypoint официально-штатный (`entrypoint-dispatch.sh`), процессы падают на non-root пользователя `hermes`.

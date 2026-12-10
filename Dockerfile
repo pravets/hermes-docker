@@ -638,8 +638,41 @@ ARG TARGETARCH
 ARG GH_VERSION=2.106.0
 ARG GLAB_VERSION=1.133.0
 ARG TEA_VERSION=0.16.0
+# rclone ships a static Go binary; the .deb from downloads.rclone.org has no
+# runtime dependencies. trixie's own package is 1.60.1 (2023), so we take the
+# upstream release and pin it by version + SHA256 (as with gh/glab/tea).
+ARG RCLONE_VERSION=1.76.1
+ARG RCLONE_SHA256_AMD64=4518e2fe43af85d241153f03e85e0fc16f52d89c07425fc500cfa23b8b59d108
+ARG RCLONE_SHA256_ARM64=9265560cfed1f2aad3f1db645cc807df1d635e7d0db276343f1f5d3dd94b9163
 USER root
 RUN set -eu;     case "${TARGETARCH:-amd64}" in         amd64) deb_arch="amd64"; tea_arch="amd64" ;;         arm64) deb_arch="arm64"; tea_arch="arm64" ;;         *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;;     esac;     curl -fsSL --retry 3 -o /tmp/gh.deb         "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/gh.deb && rm /tmp/gh.deb;     curl -fsSL --retry 3 -o /tmp/glab.deb         "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/glab.deb && rm /tmp/glab.deb;     curl -fsSL --retry 3 -o /tmp/tea.xz         "https://gitea.com/gitea/tea/releases/download/v${TEA_VERSION}/tea-${TEA_VERSION}-linux-${tea_arch}.xz";     xz -d /tmp/tea.xz && install -m 0755 /tmp/tea /usr/local/bin/tea && rm /tmp/tea;     gh --version && glab --version && tea --version
+
+# ---------- Extra CLI tools (rclone / tesseract) ----------
+# rclone: upstream .deb, pinned by version + SHA256 (see ARGs above).
+# tesseract: Debian trixie 5.5.0 with rus+eng traineddata — the OCR engine is
+# not distributed as a portable build, and 5.5.0 is what the digest-pinned base
+# provides. Known caveat: CVE-2026-73066 (crafted .traineddata loaded by the
+# caller) is fixed only in 5.5.3+, which trixie does not ship; our own language
+# models come from the image, so no untrusted models are loaded by default.
+RUN set -eu; \
+    arch="${TARGETARCH:-amd64}"; \
+    case "$arch" in \
+        amd64) rclone_sha="${RCLONE_SHA256_AMD64}" ;; \
+        arm64) rclone_sha="${RCLONE_SHA256_ARM64}" ;; \
+        *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o /tmp/rclone.deb \
+        "https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-${arch}.deb"; \
+    printf '%s  %s\n' "${rclone_sha}" /tmp/rclone.deb > /tmp/rclone.sha256; \
+    sha256sum -c /tmp/rclone.sha256; \
+    dpkg -i /tmp/rclone.deb && rm /tmp/rclone.deb /tmp/rclone.sha256; \
+    apt-get -o Acquire::Retries=3 update; \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+        tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng; \
+    rm -rf /var/lib/apt/lists/*; \
+    rclone version; \
+    tesseract --version; \
+    tesseract --list-langs | grep -xE 'eng|rus'
 
 # Gateway API server and dashboard ports.
 EXPOSE 8642 9120

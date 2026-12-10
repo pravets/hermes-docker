@@ -297,15 +297,14 @@ WORKDIR /opt/hermes
 # PM alone resolves the pinned uv for dependency preparation; build consumers
 # receive Python environments, never an installer executable.
 #
-# Full Chromium supports both headed and headless sessions. It is staged
-# here rather than by `npx playwright install`,
-# which fetched whatever revision the npm-resolved playwright wanted,
-# unverified, and recorded no fact. The resolved browser binary path is
-# baked to /etc/hermes/chromium-executable-path: the layout differs per
-# arch (chrome-linux64/chrome on amd64, chrome-linux-arm64/chrome on
-# arm64), so it is resolved at build time and never hunted at boot.
-# hermes_cli/browser_runtime.py reads it when a volume over the runtime dir
-# hides pm's facts; stage2-hook.sh checks it still names a binary.
+# Chromium is NOT staged in this image: browsing runs against the Camoufox
+# sidecar (see docker-compose.yml), so neither the browser tree nor
+# /etc/hermes/chromium-executable-path exists here. stage2-hook.sh is quiet
+# when that file is absent, and hermes_cli/browser_runtime.py reports the
+# browser through the `camofox` toolset instead. The upstream rationale for
+# staging a browser here was that `npx playwright install` fetched whatever
+# revision the npm-resolved playwright wanted, unverified, and recorded no
+# fact — that concern does not apply to a browser that is a separate service.
 ENV HERMES_RUNTIME_DIR=/opt/hermes/tools
 COPY --from=hermes-src /src/pm/ pm/
 # pm's lazy imports resolve get_default_hermes_root()/project_venv_dir()

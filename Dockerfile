@@ -130,7 +130,7 @@ RUN apt-get -o Acquire::Retries=3 update && \
 # ~2 minute tesseract compile above. Both projects are Apache-2.0, so the model
 # licence ships next to the data.
 RUN set -eu; \
-    mkdir -p /opt/tesseract/share/tessdata; \
+    mkdir -p /opt/tesseract/share/tessdata /opt/tesseract/share/doc/tessdata; \
     for lang in eng rus; do \
         curl -fsSL --retry 3 -o "/opt/tesseract/share/tessdata/${lang}.traineddata" \
             "https://github.com/tesseract-ocr/tessdata_fast/raw/${TESSDATA_FAST_REV}/${lang}.traineddata"; \

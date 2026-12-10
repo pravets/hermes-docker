@@ -132,6 +132,8 @@ docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c \
 
 Оговорка: lockfile `pm` по-прежнему считает ffmpeg обязательным инструментом, поэтому `hermes update` или скилл с `deps: [ffmpeg]` может докачать статическую сборку в `/opt/data`. Это volume, а не образ: PATH pm-стора приоритетнее `/usr/bin`, так что подхватится именно докачанная версия.
 
+То же и с браузером: `hermes tools post-setup chromium` (или мастер настройки браузерного провайдера) при отсутствии baked-пути скачает pm-сборку Chromium в `/opt/data` — образ от этого не потяжелеет, но volume вырастет примерно на 400 МБ.
+
 ### Браузер: Camoufox вместо Chromium
 
 Chromium в образе больше нет: `pm ensure` вызывается без `chromium`, `/etc/hermes/chromium-executable-path` не пишется (хук stage2 молчит, если файла нет). Вместо него — официальный плагин `camofox` и отдельный контейнер `camofox` в `docker-compose.yml`:
@@ -140,6 +142,8 @@ Chromium в образе больше нет: `pm ensure` вызывается �
 |---|---|---|
 | hermes | наш образ | без браузера |
 | camoufox-browser | `ghcr.io/jo-inc/camofox-browser` (sidecar, порт 9377, наружу не публикуется) | ~1.2 ГБ сжатых |
+
+Sidecar пинится по digest мультиарх-индекса (`docker-compose.yml`), а не по плавающему `latest`: этот браузер ходит по сайтам от имени агента, подмена сборки под нами недопустима. Обновление — осознанная правка digest.
 
 Camoufox — Firefox-форк и CDP не умеет, поэтому штатные браузерные инструменты hermes (`browser_exec`, CDP-тулы) в этом образе не работают. Плагин регистрирует свой тулсет `camofox` с `browser_*` и говорит с сервером по REST через `CAMOFOX_URL` (`http://camofox:9377` по умолчанию в compose).
 

@@ -79,10 +79,13 @@ services:
   # browser at all; the ~1.2 GB Camoufox (anti-detection Firefox) build lives in
   # this sidecar and is spoken to over REST on 9377. Not published to the host:
   # only the hermes service reaches it, over the compose network.
+  # Pinned by digest (multi-arch index) on purpose: this browser is pointed at
+  # arbitrary sites on the agent's behalf, so it must not change under us. Bump
+  # the digest deliberately, together with a look at what the new build ships.
   #   once per volume:  docker compose exec hermes hermes plugins install camofox
   #   check:            docker compose exec hermes hermes camofox status
   camofox:
-    image: ghcr.io/jo-inc/camofox-browser:${CAMOFOX_IMAGE_TAG:-latest}
+    image: ghcr.io/jo-inc/camofox-browser:latest@sha256:49f8e02f9fb0e191b406845482745efc72f835db06789e3a34e77a6ff1497046
     environment:
       CAMOFOX_PORT: "9377"
     expose:

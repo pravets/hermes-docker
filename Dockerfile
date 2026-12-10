@@ -151,13 +151,11 @@ FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fcca
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
-# The pm-pinned full Chromium lives in the managed tool store at
-# /opt/hermes/tools — outside the /opt/data volume mount, so the
-# build-time install survives the volume overlay at runtime. pm's
-# chromium package fact exports the same value (PLAYWRIGHT_BROWSERS_PATH
-# at the store root); the image ENV names the same directory so
-# Playwright and the browser tool resolve the pinned build even before pm
-# composes tool env.
+# This image bakes no browser: browsing goes through the Camoufox sidecar (see
+# docker-compose.yml and the README). The store root is still exported because
+# pm writes every tool there, so a browser that pm installs later (an explicit
+# `hermes tools post-setup chromium` into /opt/data) lands where Playwright and
+# the browser tool look for it even before pm composes tool env.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/hermes/tools
 
 # Install system dependencies in one layer, clear APT cache.
@@ -322,7 +320,7 @@ RUN set -eu; \
     # ~413 MB of Chromium out of this image. ffmpeg is the distro package.
     python3 -c 'from pm import ensure; [ensure(name, explicit=True) for name in ("uv", "npm", "ripgrep")]'; \
     python3 -c 'from pathlib import Path; from pm import installed_package; [Path("/usr/local/bin", command).symlink_to(installed_package(package).binary) for command, package in (("python3", "python"), ("node", "node"), ("npm", "npm"), ("rg", "ripgrep"))]'; \
-    ffmpeg -version >/dev/null; ffprobe -version >/dev/null; rg --version >/dev/null; \
+    ffmpeg -version >/dev/null; ffprobe -version >/dev/null; ffplay -version >/dev/null; rg --version >/dev/null; \
     python3 -c 'import shutil; from pathlib import Path; from pm import env_for; Path("/usr/local/bin/npx").symlink_to(shutil.which("npx", path=env_for("npm", base_env={})["PATH"]))'; \
     node --version; npm --version
 

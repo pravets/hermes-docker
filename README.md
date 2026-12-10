@@ -97,17 +97,25 @@ docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c \
 `Dockerfile` вендорит официальный Dockerfile hermes-agent (два изменения):
 
 1. Стадия `hermes-src` скачивает тарбол hermes-agent по пину `HERMES_VERSION` — исходники не лежат в этом репозитории.
-2. Финальная стадия `runtime-extras` ставит gh/glab/tea, rclone и tesseract (пины через ARG), добавляет cont-init-хук `010-webapp-config` (включает Webapp вместо deprecated дашборда) и объявляет `EXPOSE 8642 9120`.
+2. Финальная стадия `runtime-extras` ставит gh/glab/tea и rclone (пины через ARG), а также копирует tesseract, собранный из исходников в стадии `tesseract_build`; добавляет cont-init-хук `010-webapp-config` (включает Webapp вместо deprecated дашборда) и объявляет `EXPOSE 8642 9120`.
 
 ### rclone
 
-Ставится из апстрим-релиза (`downloads.rclone.org`, `.deb`, пин по версии + SHA256), а не из trixie: там 1.60.1 (2023). `rclone mount` **не работает** — контейнер запускается с `cap_drop: ALL` и `no-new-privileges`, без `/dev/fuse`; используйте `copy`/`sync`/`serve`/`check`.
+Ставится из апстрим-релиза (`downloads.rclone.org`, `.deb`, пин по версии + SHA256 отдельно для amd64 и arm64), а не из trixie: там 1.60.1 (2023). SHA256 — проверка целостности, не подлинности: при обновлении пина сверяйте хеш с PGP-подписанным `SHA256SUMS`.
+
+`rclone mount` **не работает** — контейнер запускается с `cap_drop: ALL` и `no-new-privileges`, без `/dev/fuse`. Недоступны `mount`, `nfsmount` и `serve docker` (он тоже поднимает FUSE-mount). Работают `copy`, `sync`, `check`, `ls`, а из `serve` — сетевые варианты без FUSE: `serve http`, `serve webdav`, `serve s3`, `serve sftp`.
 
 ### tesseract
 
-`tesseract-ocr` + `tesseract-ocr-rus` + `tesseract-ocr-eng` из trixie, версия не пинуется (доверяем digest-пину base-образа). Ограничения:
+Пакет из trixie **не используется**: там 5.5.0, у которой в Debian открыты пять CVE (`no DSA`): 73066, 88053, 88054 (фикс в 5.5.3) и 119338–119341 (фикс в 5.5.4). Апстрим Linux-бинарей не публикует, поэтому tesseract собирается из исходников в стадии `tesseract_build`:
 
-- В trixie это 5.5.0, а CVE-2026-73066 (heap overflow при загрузке крафченого `.traineddata`) исправлен только в 5.5.3+, которого в trixie нет. Языковые модели у нас из образа, чужие `.traineddata` по умолчанию не загружаются; если нужно гонять пользовательские модели — дождитесь 5.5.3+ или собирайте tesseract самостоятельно.
-- Другие языки добавляются строкой в тот же `apt-get install` в `runtime-extras` (например `tesseract-ocr-deu`).
+- версия и SHA256 архива — ARG-пины (`TESSERACT_VERSION`, `TESSERACT_SHA256`), сейчас 5.5.5;
+- сборка идёт против дистрибутивной Leptonica (trixie 1.84.1 ≥ требуемой 1.80) — так образ не тащит свою сборку libtiff/libpng/libjpeg; в рантайм ставится только `libleptonica6`;
+- в образ копируются лишь бинарь, `libtesseract.so`, конфиги и языковые модели — компилятор в финальный слой не попадает;
+- языки: `eng` + `rus` из [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (рев 4.1.0, пин по SHA256), модели лежат в `/opt/tesseract/share/tessdata`, `TESSDATA_PREFIX` выставлен в образе.
+
+Сборка сама себя проверяет: `tesseract --version`, отсутствие `not found` в `ldd` бинаря и наличие **обоих** языков (`grep -Fx eng`, `grep -Fx rus` по списку).
+
+Другие языки — добавить в цикл загрузки в стадии `tesseract_build` (`for lang in eng rus deu`) вместе с их SHA256. Версия Leptonica идёт из apt и не пинуется: digest base-образа фиксирует файловую систему, но не состояние репозиториев trixie, поэтому пересборка может взять другую минорную версию.
 
 Внутри контейнера s6-overlay управляет процессами: главный процесс — `hermes gateway` (CMD). Entrypoint официально-штатный (`entrypoint-dispatch.sh`), процессы падают на non-root пользователя `hermes`.

@@ -15,7 +15,7 @@ Docker-образ [NousResearch/hermes-agent](https://github.com/NousResearch/he
 ```bash
 cp .env.example .env
 # заполнить API_SERVER_KEY, HERMES_DASHBOARD_BASIC_AUTH_* и ключ провайдера модели
-docker compose pull        # образ ghcr.io/pravets/hermes-docker:1.0.0-1 (HERMES_IMAGE_TAG в .env)
+docker compose pull        # образ ghcr.io/pravets/hermes-docker:1.0.0-2 (HERMES_IMAGE_TAG в .env)
 docker compose up -d
 ```
 

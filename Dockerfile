@@ -3,8 +3,10 @@
 #   1. A `hermes-src` stage downloads the pinned hermes-agent release tarball,
 #      and every context-relative COPY reads from that stage instead of the
 #      build context (so this repo ships no hermes sources itself).
-#   2. A final `runtime-extras` stage adds gh, glab (GitLab CLI) and tea
-#      (Gitea CLI), plus EXPOSE for the gateway API (8642) and Webapp (9120).
+#   2. A final `runtime-extras` stage adds gh, glab (GitLab CLI), tea (Gitea
+#      CLI), rclone and tesseract (the latter built from source in its own
+#      `tesseract_build` stage), plus EXPOSE for the gateway API (8642) and
+#      Webapp (9120).
 
 # Debian 13 still ships SQLite 3.46.1, which contains the upstream WAL-reset
 # corruption bug. Build a pinned shared library for the runtime image instead
@@ -77,6 +79,68 @@ RUN apt-get -o Acquire::Retries=3 update && \
         ./configure --prefix=/opt/sqlite-fixed --disable-static && \
     make -j"$(nproc)" && \
     make install
+
+# ---------- Tesseract OCR (built from source) ----------
+# Upstream publishes no Linux binaries, and trixie's tesseract 5.5.0 has 14 open
+# CVEs on the Debian tracker, none of them fixed there ("no DSA"): 73066/73067
+# are fixed upstream in 5.5.3, 88047-88054 and 119338-119341 in 5.5.4. We build
+# the current release (5.5.5) against the distro's Leptonica (trixie 1.84.1 >=
+# required 1.80), so the engine is current while the image keeps the distro's
+# image-format libraries instead of bundling its own.
+# BUILD_SHARED_LIBS=OFF links the CLI statically: the runtime image gets one
+# self-contained binary plus the language models, never the toolchain.
+FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308 AS tesseract_build
+ARG TESSERACT_VERSION=5.5.5
+ARG TESSERACT_SHA256=b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79
+# tessdata_fast (integer LSTM models): smaller and ~2x faster than tessdata_best.
+ARG TESSDATA_FAST_REV=4.1.0
+ARG TESSDATA_ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+ARG TESSDATA_RUS_SHA256=e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225
+RUN apt-get -o Acquire::Retries=3 update && \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+        build-essential cmake pkg-config libleptonica-dev ca-certificates curl && \
+    rm -rf /var/lib/apt/lists/* && \
+    curl -fsSL --retry 3 -o /tmp/tesseract.tar.gz \
+        "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/${TESSERACT_VERSION}.tar.gz" && \
+    printf '%s  %s\n' "${TESSERACT_SHA256}" /tmp/tesseract.tar.gz > /tmp/tesseract.sha256 && \
+    sha256sum -c /tmp/tesseract.sha256 && \
+    mkdir -p /tmp/src && \
+    tar -xzf /tmp/tesseract.tar.gz -C /tmp/src --strip-components=1 && \
+    # Training tools, libcurl and libarchive support are not needed at runtime;
+    # disabling them keeps the shared library's dependency set to Leptonica.
+    cmake -S /tmp/src -B /tmp/build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/tesseract \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DBUILD_TRAINING_TOOLS=OFF \
+        -DINSTALL_CONFIGS=ON \
+        -DDISABLE_CURL=ON \
+        -DDISABLE_ARCHIVE=ON && \
+    cmake --build /tmp/build -j"$(nproc)" && \
+    cmake --install /tmp/build && \
+    # BUILD_SHARED_LIBS=OFF links the CLI statically against libtesseract, so
+    # only bin/ and share/ are needed at runtime: drop the static archive,
+    # headers, cmake and pkgconfig files that `cmake --install` also wrote.
+    rm -rf /opt/tesseract/include /opt/tesseract/lib && \
+    strip --strip-unneeded /opt/tesseract/bin/tesseract && \
+    install -Dm0644 /tmp/src/LICENSE /opt/tesseract/share/doc/tesseract/LICENSE && \
+    rm -rf /tmp/src /tmp/build /tmp/tesseract.tar.gz /tmp/tesseract.sha256
+
+# Language models are a separate layer: bumping a model must not invalidate the
+# ~2 minute tesseract compile above. Both projects are Apache-2.0, so the model
+# licence ships next to the data.
+RUN set -eu; \
+    mkdir -p /opt/tesseract/share/tessdata /opt/tesseract/share/doc/tessdata; \
+    for lang in eng rus; do \
+        curl -fsSL --retry 3 -o "/opt/tesseract/share/tessdata/${lang}.traineddata" \
+            "https://github.com/tesseract-ocr/tessdata_fast/raw/${TESSDATA_FAST_REV}/${lang}.traineddata"; \
+    done; \
+    curl -fsSL --retry 3 -o /opt/tesseract/share/doc/tessdata/LICENSE \
+        "https://github.com/tesseract-ocr/tessdata_fast/raw/${TESSDATA_FAST_REV}/LICENSE"; \
+    printf '%s  %s\n' "${TESSDATA_ENG_SHA256}" /opt/tesseract/share/tessdata/eng.traineddata \
+                      "${TESSDATA_RUS_SHA256}" /opt/tesseract/share/tessdata/rus.traineddata > /tmp/tessdata.sha256; \
+    sha256sum -c /tmp/tessdata.sha256; \
+    rm /tmp/tessdata.sha256
 
 # Same digest as sqlite_build: the built libsqlite must match this libc.
 FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308 AS runtime_base
@@ -643,8 +707,64 @@ LABEL org.opencontainers.image.version="${IMAGE_VERSION}"
 ARG GH_VERSION=2.106.0
 ARG GLAB_VERSION=1.133.0
 ARG TEA_VERSION=0.16.0
+# rclone ships a static Go binary; the .deb from downloads.rclone.org has no
+# runtime dependencies. trixie's own package is 1.60.1 (2023), so we take the
+# upstream release and pin it by version + SHA256 (as with gh/glab/tea).
+# NB: the ARGs are CLI_RCLONE_*, not RCLONE_*: build ARGs land in the build
+# environment, and rclone treats every RCLONE_<name> env var as its --<name>
+# flag, so a plain RCLONE_VERSION=1.76.1 makes `rclone version` abort with
+# "Invalid value when setting --version from environment variable".
+ARG CLI_RCLONE_VERSION=1.76.1
+ARG CLI_RCLONE_SHA256_AMD64=4518e2fe43af85d241153f03e85e0fc16f52d89c07425fc500cfa23b8b59d108
+ARG CLI_RCLONE_SHA256_ARM64=9265560cfed1f2aad3f1db645cc807df1d635e7d0db276343f1f5d3dd94b9163
 USER root
-RUN set -eu;     case "${TARGETARCH:-amd64}" in         amd64) deb_arch="amd64"; tea_arch="amd64" ;;         arm64) deb_arch="arm64"; tea_arch="arm64" ;;         *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;;     esac;     curl -fsSL --retry 3 -o /tmp/gh.deb         "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/gh.deb && rm /tmp/gh.deb;     curl -fsSL --retry 3 -o /tmp/glab.deb         "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/glab.deb && rm /tmp/glab.deb;     curl -fsSL --retry 3 -o /tmp/tea.xz         "https://gitea.com/gitea/tea/releases/download/v${TEA_VERSION}/tea-${TEA_VERSION}-linux-${tea_arch}.xz";     xz -d /tmp/tea.xz && install -m 0755 /tmp/tea /usr/local/bin/tea && rm /tmp/tea;     gh --version && glab --version && tea --version
+RUN set -eu;     case "${TARGETARCH:-amd64}" in         amd64) deb_arch="amd64"; tea_arch="amd64" ;;         arm64) deb_arch="arm64"; tea_arch="arm64" ;;         *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;;     esac;     curl -fsSL --retry 3 -o /tmp/gh.deb         "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/gh.deb;     rm -f /tmp/gh.deb;     curl -fsSL --retry 3 -o /tmp/glab.deb         "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${deb_arch}.deb";     dpkg -i /tmp/glab.deb;     rm -f /tmp/glab.deb;     curl -fsSL --retry 3 -o /tmp/tea.xz         "https://gitea.com/gitea/tea/releases/download/v${TEA_VERSION}/tea-${TEA_VERSION}-linux-${tea_arch}.xz";     xz -d /tmp/tea.xz;     install -m 0755 /tmp/tea /usr/local/bin/tea;     rm -f /tmp/tea;     gh --version && glab --version && tea --version
+
+# ---------- Extra CLI tools (rclone / tesseract) ----------
+# rclone: upstream .deb, pinned by version + SHA256 (see ARGs above).
+# tesseract: built in the tesseract_build stage from the current upstream
+# release — the distro package is deliberately NOT used (trixie ships 5.5.0
+# with 14 open CVEs and no Debian fix). The CLI is linked statically, so only
+# the binary, its configs and the rus/eng tessdata_fast models are copied in;
+# the runtime side needs libleptonica6, which pulls in the image-format
+# libraries (jpeg/png/tiff/webp) the engine decodes with.
+COPY --from=tesseract_build /opt/tesseract /opt/tesseract
+ENV PATH="/opt/tesseract/bin:${PATH}" \
+    TESSDATA_PREFIX=/opt/tesseract/share/tessdata
+# Debian's /etc/profile resets PATH for login shells and the upstream
+# profile-hermes-path.sh only restores the hermes dirs, so `docker exec <c>
+# bash -lic tesseract ...` (the terminal tool's shell) would miss ours.
+RUN printf '%s\n' 'PATH="/opt/tesseract/bin:$PATH"' 'export PATH' \
+        > /etc/profile.d/tesseract.sh && \
+    chmod 0644 /etc/profile.d/tesseract.sh
+RUN set -eu; \
+    arch="${TARGETARCH:-amd64}"; \
+    case "$arch" in \
+        amd64) rclone_sha="${CLI_RCLONE_SHA256_AMD64}" ;; \
+        arm64) rclone_sha="${CLI_RCLONE_SHA256_ARM64}" ;; \
+        *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o /tmp/rclone.deb \
+        "https://downloads.rclone.org/v${CLI_RCLONE_VERSION}/rclone-v${CLI_RCLONE_VERSION}-linux-${arch}.deb"; \
+    printf '%s  %s\n' "${rclone_sha}" /tmp/rclone.deb > /tmp/rclone.sha256; \
+    sha256sum -c /tmp/rclone.sha256; \
+    dpkg -i /tmp/rclone.deb; \
+    rm -f /tmp/rclone.deb /tmp/rclone.sha256; \
+    apt-get -o Acquire::Retries=3 update; \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+        libleptonica6; \
+    rm -rf /var/lib/apt/lists/*; \
+    rclone version; \
+    tesseract --version; \
+    ldd /opt/tesseract/bin/tesseract > /tmp/tesseract.ldd; \
+    if grep -q 'not found' /tmp/tesseract.ldd; then \
+        cat /tmp/tesseract.ldd >&2; \
+        exit 1; \
+    fi; \
+    tesseract --list-langs > /tmp/tesseract.langs; \
+    grep -Fx eng /tmp/tesseract.langs; \
+    grep -Fx rus /tmp/tesseract.langs; \
+    rm -f /tmp/tesseract.ldd /tmp/tesseract.langs
 
 # Gateway API server and dashboard ports.
 EXPOSE 8642 9120

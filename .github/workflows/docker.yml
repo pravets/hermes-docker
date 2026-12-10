@@ -4,6 +4,10 @@ on:
   push:
     branches: [master]
     tags: ["v*"]
+  # PR builds verify the Dockerfile (incl. the source-built tesseract) without
+  # publishing anything; master/tag/manual runs publish exactly as before.
+  pull_request:
+    branches: [master]
   workflow_dispatch:
 
 env:
@@ -89,7 +93,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          # PR builds must not publish: they only verify that the image builds.
+          push: ${{ github.event_name != 'pull_request' }}
           # GHCR + provenance attestations produce index -> child-manifest 404s
           # on anonymous pulls ("manifests/sha256:... not found"); keep it off.
           provenance: false

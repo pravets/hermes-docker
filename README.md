@@ -1,6 +1,6 @@
 # hermes-docker
 
-Docker-образ [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) (пин на номерной релиз) с предустановленными CLI: **gh** (GitHub), **glab** (GitLab), **tea** (Gitea) — и docker-compose, готовый к подключению клиентов:
+Docker-образ [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) (пин на номерной релиз) с предустановленными CLI: **gh** (GitHub), **glab** (GitLab), **tea** (Gitea), **rclone** (синхронизация облаков), **tesseract** (OCR, языки `rus` + `eng`) — и docker-compose, готовый к подключению клиентов:
 
 - [fathah/hermes-desktop](https://github.com/fathah/hermes-desktop) — через gateway API `http://<host>:8642`
 - [rusty4444/ares](https://github.com/rusty4444/ares) — gateway `:8642` + dashboard `:9119` (клиент ждёт дашборд — смотрите примечание ниже)
@@ -88,7 +88,8 @@ HERMES_VERSION=v1.0.0 IMAGE_VERSION=1.0.0-dev GLAB_VERSION=1.133.0 docker compos
 Проверка CLI внутри образа:
 
 ```bash
-docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c 'gh --version && glab --version && tea --version'
+docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c \
+  'gh --version && glab --version && tea --version && rclone version && tesseract --version && tesseract --list-langs'
 ```
 
 ## Как устроен образ
@@ -96,6 +97,28 @@ docker run --rm ghcr.io/pravets/hermes-docker:latest sh -c 'gh --version && glab
 `Dockerfile` вендорит официальный Dockerfile hermes-agent (два изменения):
 
 1. Стадия `hermes-src` скачивает тарбол hermes-agent по пину `HERMES_VERSION` — исходники не лежат в этом репозитории.
-2. Финальная стадия `runtime-extras` ставит gh/glab/tea (пины через ARG), добавляет cont-init-хук `010-webapp-config` (включает Webapp вместо deprecated дашборда) и объявляет `EXPOSE 8642 9120`.
+2. Финальная стадия `runtime-extras` ставит gh/glab/tea и rclone (пины через ARG), а также копирует tesseract, собранный из исходников в стадии `tesseract_build`; добавляет cont-init-хук `010-webapp-config` (включает Webapp вместо deprecated дашборда) и объявляет `EXPOSE 8642 9120`.
+
+### rclone
+
+Ставится из апстрим-релиза (`downloads.rclone.org`, `.deb`, пин по версии + SHA256 отдельно для amd64 и arm64), а не из trixie: там 1.60.1 (2023). SHA256 — проверка целостности, не подлинности: при обновлении пина сверяйте хеш с PGP-подписанным `SHA256SUMS`.
+
+`rclone mount` **не работает** — контейнер запускается с `cap_drop: ALL` и `no-new-privileges`, без `/dev/fuse`. Недоступны `mount`, `nfsmount` и `serve docker` (он тоже поднимает FUSE-mount). Работают `copy`, `sync`, `check`, `ls`, а из `serve` — сетевые варианты без FUSE: `serve http`, `serve webdav`, `serve s3`, `serve sftp`.
+
+### tesseract
+
+Пакет из trixie **не используется**: там 5.5.0, у которой на [Debian tracker](https://security-tracker.debian.org/tracker/source-package/tesseract) 14 открытых CVE и ни одного DSA: 73066 и 73067 исправлены в 5.5.3, 88047–88054 и 119338–119341 — в 5.5.4. Апстрим Linux-бинарей не публикует, поэтому tesseract собирается из исходников в стадии `tesseract_build` (сейчас 5.5.5):
+
+- версия и SHA256 архива — ARG-пины (`TESSERACT_VERSION`, `TESSERACT_SHA256`), сейчас 5.5.5;
+- сборка идёт против дистрибутивной Leptonica (trixie 1.84.1 ≥ требуемой 1.80) — так образ не тащит свою сборку libtiff/libpng/libjpeg; в рантайм ставится только `libleptonica6`;
+- CLI линкуется статически (`BUILD_SHARED_LIBS=OFF`), поэтому в образ копируются только бинарь, конфиги и языковые модели — ни `.so`, ни заголовков, ни компилятора в финальном слое нет;
+- языки: `eng` + `rus` из [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (рев 4.1.0, пин по SHA256), модели лежат в `/opt/tesseract/share/tessdata`, `TESSDATA_PREFIX` выставлен в образе; модели едут отдельным слоем, чтобы их обновление не перекомпилировало движок;
+- `tesseract` попадает в `PATH` и обычных, и login-шеллов (`/etc/profile.d/tesseract.sh`) — иначе `bash -lic tesseract ...` (в т.ч. шелл terminal-инструмента) его не находил;
+- SHA256 архива и моделей — та же оговорка, что у rclone: целостность, не подлинность. При обновлении пина сверяйте хеш с апстримом (подписанный релиз/тег);
+- `LICENSE` tesseract и tessdata (Apache-2.0) кладутся в `/opt/tesseract/share/doc/`.
+
+Сборка сама себя проверяет: `tesseract --version`, отсутствие `not found` в `ldd` бинаря (с падением слоя, а не молча) и наличие **обоих** языков (`grep -Fx eng`, `grep -Fx rus` по списку).
+
+Другие языки — добавить в цикл загрузки в стадии `tesseract_build` (`for lang in eng rus deu`) вместе с их SHA256. Версия Leptonica идёт из apt и не пинуется: digest base-образа фиксирует файловую систему, но не состояние репозиториев trixie, поэтому пересборка может взять другую минорную версию.
 
 Внутри контейнера s6-overlay управляет процессами: главный процесс — `hermes gateway` (CMD). Entrypoint официально-штатный (`entrypoint-dispatch.sh`), процессы падают на non-root пользователя `hermes`.

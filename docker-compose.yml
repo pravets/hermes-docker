@@ -19,6 +19,9 @@ services:
         GH_VERSION: ${GH_VERSION:-2.106.0}
         GLAB_VERSION: ${GLAB_VERSION:-1.133.0}
         TEA_VERSION: ${TEA_VERSION:-0.16.0}
+        # rclone and tesseract versions live in the Dockerfile next to their
+        # SHA256 pins; overriding only the version breaks the checksum. Change
+        # both there, or pass both via --build-arg.
     # Main program = gateway API server (s6 dashboard starts alongside
     # when HERMES_DASHBOARD=true, see .env.example).
     command: ["gateway"]

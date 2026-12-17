@@ -9,7 +9,7 @@
 
 services:
   hermes:
-    image: ghcr.io/pravets/hermes-docker:${HERMES_IMAGE_TAG:-1.0.0-2}
+    image: ghcr.io/pravets/hermes-docker:${HERMES_IMAGE_TAG:-1.0.6-1}
     build:
       context: .
       args:

@@ -14,7 +14,7 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: pravets/hermes-docker
   # Fallback hermes-agent version for master/branch builds.
-  HERMES_VERSION: v1.0.0
+  HERMES_VERSION: v1.0.6
 
 permissions:
   contents: read

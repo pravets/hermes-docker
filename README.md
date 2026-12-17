@@ -73,7 +73,7 @@ Caddy сам получит сертификаты Let's Encrypt: `https://$HERM
 
 ## Обновление версии hermes-agent
 
-1. Поменять `ARG HERMES_VERSION` и `HERMES_COMMIT` в `Dockerfile`, `HERMES_VERSION` в `.github/workflows/docker.yml` и в `.env.example`.
+1. Поменять `ARG HERMES_VERSION` и `HERMES_COMMIT` в `Dockerfile`, `HERMES_VERSION` в `.github/workflows/docker.yml` и в `.env.example`, дефолты `HERMES_VERSION`/`IMAGE_VERSION` (`<версия>-dev`) в `docker-compose.yml`; перенести в наш `Dockerfile` изменения официального Dockerfile между версиями (сравнить его на тегах).
 2. Мерж в `master` → образ `master` (тег `1.1.0-dev` как label, не публикуется).
 3. Тег `v1.1.0-1` → образы `1.1.0-1` + `latest`. Номер сборки начинается заново с `1`.
 
@@ -81,8 +81,8 @@ Caddy сам получит сертификаты Let's Encrypt: `https://$HERM
 
 ```bash
 docker compose build
-# переопределить версии (номер релиза локально не публикуется, label будет 1.0.0-dev):
-HERMES_VERSION=v1.0.0 IMAGE_VERSION=1.0.0-dev GLAB_VERSION=1.133.0 docker compose build
+# переопределить версии (номер релиза локально не публикуется, label будет 1.0.6-dev):
+HERMES_VERSION=v1.0.6 IMAGE_VERSION=1.0.6-dev GLAB_VERSION=1.133.0 docker compose build
 ```
 
 Проверка CLI внутри образа:

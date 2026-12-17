@@ -18,10 +18,10 @@
 
 # ---------- Pinned hermes-agent sources ----------
 FROM alpine:3.21 AS hermes-src
-ARG HERMES_VERSION=v1.0.0
+ARG HERMES_VERSION=v1.0.6
 # Commit SHA of the HERMES_VERSION tag (peeled if annotated); feeds
 # install-stamp.json. CI derives it automatically; bump when HERMES_VERSION changes.
-ARG HERMES_COMMIT=2e0157dd930767521e3f9ed1a7f61a7b59a0576d
+ARG HERMES_COMMIT=bfc3c81caa2837c53baa6930c3c9a458b1c0acc0
 RUN apk add --no-cache python3 ca-certificates curl && \
     curl -fsSL --retry 3 -o /tmp/src.tar.gz \
         "https://github.com/NousResearch/hermes-agent/archive/refs/tags/${HERMES_VERSION}.tar.gz" && \
@@ -574,7 +574,7 @@ COPY --from=hermes-src /src/docker/s6-rc.d/ /etc/s6-overlay/s6-rc.d/
 # slots from $HERMES_HOME/profiles/<name>/ after a container restart
 # (the /run/hermes-service/ scandir is tmpfs and wiped on restart). Phase 4.
 RUN mkdir -p /etc/cont-init.d && \
-    printf '#!/command/with-contenv sh\nexec /opt/hermes/docker/stage2-hook.sh\n' \
+    printf '#!/command/with-contenv /bin/sh\nexec /opt/hermes/docker/stage2-hook.sh\n' \
         > /etc/cont-init.d/01-hermes-setup && \
     chmod +x /etc/cont-init.d/01-hermes-setup
 COPY --from=hermes-src --chmod=0755 /src/docker/cont-init.d/015-supervise-perms /etc/cont-init.d/015-supervise-perms
@@ -640,7 +640,15 @@ COPY --from=hermes-src --chmod=0755 /src/docker/entrypoint-dispatch.sh /opt/herm
 # shim wins PATH resolution. The shim's last act is to exec the venv
 # binary by absolute path, so this PATH ordering is transparent to
 # every other consumer.
-ENV PATH="/opt/hermes/bin:/opt/hermes/.venv/bin:/opt/data/.local/bin:${PATH}"
+#
+# Only root-owned directories go here: this PATH is also the PATH of
+# PID 1, of every with-contenv script and of root `docker exec`, and
+# root boot scripts additionally pin a system-only PATH. The hermes
+# user's ~/.local/bin (profile wrappers, pip --user, uv tool) is added
+# right after the venv bin, where this PATH used to list it, only after
+# the switch to the hermes user: login shells (profile.d below), the
+# dropped CMD, the dashboard and the supervised gateways.
+ENV PATH="/opt/hermes/bin:/opt/hermes/.venv/bin:${PATH}"
 # Login shells re-read /etc/profile, which resets PATH; this re-adds the dirs above.
 COPY --from=hermes-src --chmod=0644 /src/docker/profile-hermes-path.sh /etc/profile.d/hermes.sh
 # PM's atomic writer creates private facts for source installs. In the

@@ -81,8 +81,8 @@ Caddy сам получит сертификаты Let's Encrypt: `https://$HERM
 
 ```bash
 docker compose build
-# переопределить версии (номер релиза локально не публикуется, label будет 1.0.6-dev):
-HERMES_VERSION=v1.0.6 IMAGE_VERSION=1.0.6-dev GLAB_VERSION=1.133.0 docker compose build
+# переопределить версии (номер релиза локально не публикуется, label будет 1.0.8-dev):
+HERMES_VERSION=v1.0.8 IMAGE_VERSION=1.0.8-dev GLAB_VERSION=1.133.0 docker compose build
 ```
 
 Проверка CLI внутри образа:
@@ -144,6 +144,8 @@ Chromium в образе больше нет: `pm ensure` вызывается �
 | camoufox-browser | `ghcr.io/jo-inc/camofox-browser` (sidecar, порт 9377, наружу не публикуется) | ~1.2 ГБ сжатых |
 
 Sidecar пинится по digest мультиарх-индекса (`docker-compose.yml`), а не по плавающему `latest`: этот браузер ходит по сайтам от имени агента, подмена сборки под нами недопустима. Обновление — осознанная правка digest.
+
+Состояние браузера (профили с cookies/localStorage, `cookies/`, `uploads/`, `traces/`) живёт в отдельном volume `camofox-data`. Образ sidecar'а ходит от root без `HOME`, поэтому в нём это `/root/.camofox`; без volume каждое пересоздание контейнера `camofox` (в т.ч. `docker compose up` после обновления digest) стирает логины. В volume лежат настоящие cookies — считайте его таким же чувствительным, как `hermes-data`. При смене digest проверьте путь по конфигу образа (`User`/`HOME`).
 
 Camoufox — Firefox-форк и CDP не умеет, поэтому штатные браузерные инструменты hermes (`browser_exec`, CDP-тулы) в этом образе не работают. Плагин регистрирует свой тулсет `camofox` с `browser_*` и говорит с сервером по REST через `CAMOFOX_URL` (`http://camofox:9377` по умолчанию в compose).
 

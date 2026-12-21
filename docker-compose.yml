@@ -13,9 +13,9 @@ services:
     build:
       context: .
       args:
-        HERMES_VERSION: ${HERMES_VERSION:-v1.0.6}
+        HERMES_VERSION: ${HERMES_VERSION:-v1.0.8}
         # <hermes>-<build>; CI passes the release tag, local builds stay "-dev".
-        IMAGE_VERSION: ${IMAGE_VERSION:-1.0.6-dev}
+        IMAGE_VERSION: ${IMAGE_VERSION:-1.0.8-dev}
         GH_VERSION: ${GH_VERSION:-2.106.0}
         GLAB_VERSION: ${GLAB_VERSION:-1.133.0}
         TEA_VERSION: ${TEA_VERSION:-0.16.0}
@@ -88,6 +88,13 @@ services:
     image: ghcr.io/jo-inc/camofox-browser:latest@sha256:49f8e02f9fb0e191b406845482745efc72f835db06789e3a34e77a6ff1497046
     environment:
       CAMOFOX_PORT: "9377"
+    volumes:
+      # Camoufox keeps browser profiles (profiles/), cookies/, uploads/ and
+      # traces/ under $HOME/.camofox. This image runs as root with no HOME set,
+      # so that path is /root/.camofox — check it against the image config when
+      # bumping the digest. Without the volume every container recreation wipes
+      # logins and localStorage. It holds real cookies: treat it like credentials.
+      - camofox-data:/root/.camofox
     expose:
       - "9377"
     security_opt:
@@ -116,5 +123,6 @@ services:
 
 volumes:
   hermes-data:
+  camofox-data:
   caddy-data:
   caddy-config:

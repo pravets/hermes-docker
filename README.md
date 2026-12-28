@@ -81,8 +81,8 @@ Caddy сам получит сертификаты Let's Encrypt: `https://$HERM
 
 ```bash
 docker compose build
-# переопределить версии (номер релиза локально не публикуется, label будет 1.0.8-dev):
-HERMES_VERSION=v1.0.8 IMAGE_VERSION=1.0.8-dev GLAB_VERSION=1.133.0 docker compose build
+# переопределить версии (номер релиза локально не публикуется, label будет 1.1.2-dev):
+HERMES_VERSION=v1.1.2 IMAGE_VERSION=1.1.2-dev GLAB_VERSION=1.133.0 docker compose build
 ```
 
 Проверка CLI внутри образа:

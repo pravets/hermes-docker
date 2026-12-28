@@ -18,10 +18,10 @@
 
 # ---------- Pinned hermes-agent sources ----------
 FROM alpine:3.21 AS hermes-src
-ARG HERMES_VERSION=v1.0.8
+ARG HERMES_VERSION=v1.1.2
 # Commit SHA of the HERMES_VERSION tag (peeled if annotated); feeds
 # install-stamp.json. CI derives it automatically; bump when HERMES_VERSION changes.
-ARG HERMES_COMMIT=a6a705983d77be85fa50121eb5f7768f4f6c321d
+ARG HERMES_COMMIT=d8778557d325ba4ad5c7da02ec9717c7e7b72e66
 RUN apk add --no-cache python3 ca-certificates curl && \
     curl -fsSL --retry 3 -o /tmp/src.tar.gz \
         "https://github.com/NousResearch/hermes-agent/archive/refs/tags/${HERMES_VERSION}.tar.gz" && \
